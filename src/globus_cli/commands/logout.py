@@ -1,7 +1,7 @@
 import click
 import globus_sdk
 
-from globus_cli.login_manager import LoginManager, is_client_login
+from globus_cli.login_manager import LoginManager, get_client_login, is_client_login
 from globus_cli.parsing import command
 
 
@@ -81,12 +81,46 @@ def logout_command(
             "Attempting logout anyway...\n"
         )
         username = None
+
+    # the client which will be used for token revocation
+    # this takes on different values based on the usage
+    #
+    # - for client credentials usage, it should be the user's client
+    # - otherwise, it should be the templated confidential auth client
+    # - but if the templated client is deleted, it should be the base CLI client
+    #
+    # initialize as the native client, which ensures this is valid under all
+    # codepaths
+    revocation_client: globus_sdk.AuthLoginClient = (
+        login_manager.storage.cli_native_client
+    )
+
     if is_client_login():
         click.echo(f"Revoking all CLI tokens for {username}")
+        revocation_client = get_client_login()
     else:
         click.echo(
             "Logging out of Globus{}\n".format(" as " + username if username else "")
         )
+        # NOTE: accessing this attribute triggers a callout to Auth if there was no
+        #       such client before (it can trigger a fresh resource creation)
+        #
+        # to comply with the contract around `--ignore-errors`, it should be possible to
+        # ignore this and still try to logout
+        try:
+            revocation_client = login_manager.storage.cli_confidential_client
+        except globus_sdk.AuthAPIError:
+            if not ignore_errors:
+                warnecho(
+                    "Failure while loading internal client to revoke tokens. "
+                    "Please try logging out again",
+                )
+                click.get_current_context().exit(1)
+            else:
+                warnecho(
+                    "Warning: Failed to load internal client to revoke tokens. "
+                    "Continuing... (--ignore-errors)",
+                )
 
     # By default, preserve the templated client to avoid revocation of associated
     # consents (which can cause refresh token revocation, causing resources
@@ -112,16 +146,16 @@ def logout_command(
                     "Continuing... (--ignore-errors)",
                 )
 
-    # Attempt to revoke all tokens in storage; use the internal native client to ensure
-    # we have a valid Auth client
-    native_client = login_manager.storage.cli_native_client
+        # with the templated client deleted, fall back to the native client
+        revocation_client = login_manager.storage.cli_native_client
 
+    # Attempt to revoke all tokens in storage and remove them
     for rs, tokendata in login_manager.storage.adapter.get_by_resource_server().items():
         for tok_key in ("access_token", "refresh_token"):
             token = tokendata[tok_key]
 
             try:
-                native_client.oauth2_revoke_token(token)
+                revocation_client.oauth2_revoke_token(token)
             # if we network error, revocation failed -- print message and abort so
             # that the user can try again when the network is working
             except globus_sdk.NetworkError:

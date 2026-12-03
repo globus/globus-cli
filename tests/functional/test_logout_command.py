@@ -1,3 +1,4 @@
+import base64
 import urllib
 
 import pytest
@@ -45,7 +46,7 @@ def test_logout(delete_client, run_line, mock_login_token_response, test_click_c
     assert len(stored_tokens) > 0
 
     ac_data = manager.storage.read_well_known_config("auth_client_data")
-    client_id = ac_data["client_id"]
+    client_id, client_secret = ac_data["client_id"], ac_data["client_secret"]
 
     additional_args = ["--delete-client"] if delete_client else []
     result = run_line(["globus", "logout", "--yes", *additional_args])
@@ -63,6 +64,9 @@ def test_logout(delete_client, run_line, mock_login_token_response, test_click_c
 
     revoke_calls = responses.calls[1:]
 
+    expected_revocation_auth = (
+        "Basic " + base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+    )
     if delete_client:
         # Remove the client delete call
         revoke_calls = revoke_calls[1:]
@@ -70,12 +74,23 @@ def test_logout(delete_client, run_line, mock_login_token_response, test_click_c
         expected_url = f"https://auth.globus.org/v2/api/clients/{client_id}"
         assert responses.calls[1].request.url == expected_url
 
+        # in the case that we deleted a templated client, we should fall back to using
+        # the parent client, which has no creds
+        expected_revocation_auth = None
+
     for call in revoke_calls:
         assert call.request.url == "https://auth.globus.org/v2/oauth2/token/revoke"
         assert call.request.method == "POST"
         # Remove each token that's been revoked
         call_args = urllib.parse.parse_qs(call.request.body)
         stored_tokens.remove(call_args["token"][0])
+
+        # confirm that the call used correct creds if there were creds
+        # or none if there were none
+        if expected_revocation_auth is None:
+            assert "Authorization" not in call.request.headers
+        else:
+            assert call.request.headers["Authorization"] == expected_revocation_auth
 
     # Assert they were all revoked
     assert len(stored_tokens) == 0
@@ -109,12 +124,19 @@ def test_logout_with_client_id(
         responses.calls[0].request.url == "https://auth.globus.org/v2/oauth2/userinfo"
     )
 
+    # the Basic auth info used for the client identity
+    expected_revocation_auth = (
+        "Basic " + base64.b64encode(b"fake_client_id:fake_client_secret").decode()
+    )
     for call in responses.calls[1:]:
         assert call.request.url == "https://auth.globus.org/v2/oauth2/token/revoke"
         assert call.request.method == "POST"
         # Remove each token that's been revoked
         call_args = urllib.parse.parse_qs(call.request.body)
         stored_tokens.remove(call_args["token"][0])
+
+        # confirm that the call used client creds from the client login
+        assert call.request.headers["Authorization"] == expected_revocation_auth
 
     # Assert they were all revoked
     assert len(stored_tokens) == 0
