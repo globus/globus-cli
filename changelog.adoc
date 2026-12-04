@@ -2,6 +2,22 @@
 
 // scriv-insert-here
 
+== 3.45.0 (2026-12-04)
+
+Bugfixes:
+
+* Fixed revocation of tokens on `globus logout`. Previously, `logout` would
+  delete tokens from local storage but would use the wrong credentials for
+  revocation, meaning that tokens were not revoked.
+
+Enhancements:
+
+* Added `globus --version` as an alias for `globus version`.
+
+* Added a new command, `globus search index update`, to update Search index metadata.
+
+* Added support for Python 3.15
+
 == 3.44.0 (2026-10-22)
 
 Security:
