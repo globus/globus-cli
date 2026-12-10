@@ -6,6 +6,7 @@ import queue
 import socket
 import sys
 import threading
+import time
 import typing as t
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -82,14 +83,17 @@ class RedirectHTTPServer(HTTPServer):
         self._auth_code_queue.put_nowait(code)
 
     def wait_for_code(self) -> str | BaseException:
-        # workaround for handling control-c interrupt.
-        # relevant Python issue discussing this behavior:
-        # https://bugs.python.org/issue1360
-        try:
-            return self._auth_code_queue.get(block=True, timeout=3600)
-        except queue.Empty:
-            click.echo("Login timed out. Please try again.", err=True)
-            sys.exit(1)
+        # workaround for handling control-c interrupt on Windows for Python < 3.14
+        # see also: https://github.com/globus/globus-sdk-python/pull/1457
+        deadline = time.monotonic() + 3600
+        while deadline > time.monotonic():
+            try:
+                return self._auth_code_queue.get(block=True, timeout=1)
+            except queue.Empty:
+                pass
+
+        click.echo("Login timed out. Please try again.", err=True)
+        sys.exit(1)
 
 
 @contextmanager
