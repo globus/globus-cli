@@ -155,8 +155,9 @@ def test_user_credential_create_s3(add_gcs_login, run_line, get_identities_mocke
     key_id = "foo"
     secret_key = "bar"
 
-    result = run_line(
-        [
+    # test with and without --s3-token
+    for token in (None, "baz"):
+        args = [
             "globus",
             "endpoint",
             "user-credential",
@@ -169,25 +170,32 @@ def test_user_credential_create_s3(add_gcs_login, run_line, get_identities_mocke
             key_id,
             secret_key,
         ]
-    )
+        if token is not None:
+            args.extend(["--s3-token", token])
 
-    expected = f"Created User Credential {cred_meta['id']}\n"
-    assert result.output == expected
+        result = run_line(args)
 
-    # confirm passed values were used
-    sent_body = json.loads(responses.calls[-1].request.body)
-    expected_body = {
-        "DATA_TYPE": "user_credential#1.0.0",
-        "storage_gateway_id": gateway_id,
-        "identity_id": meta["identity_id"],
-        "username": local_username,
-        "policies": {
-            "DATA_TYPE": "s3_user_credential_policies#1.0.0",
-            "s3_key_id": key_id,
-            "s3_secret_key": secret_key,
-        },
-    }
-    assert sent_body == expected_body
+        expected = f"Created User Credential {cred_meta['id']}\n"
+        assert result.output == expected
+
+        # confirm passed values were used
+        sent_body = json.loads(responses.calls[-1].request.body)
+        expected_body = {
+            "DATA_TYPE": "user_credential#1.0.0",
+            "storage_gateway_id": gateway_id,
+            "identity_id": meta["identity_id"],
+            "username": local_username,
+            "policies": {
+                "DATA_TYPE": "s3_user_credential_policies#1.0.0",
+                "s3_key_id": key_id,
+                "s3_secret_key": secret_key,
+            },
+        }
+        if token is not None:
+            expected_body["policies"]["DATA_TYPE"] = "s3_user_credential_policies#1.3.0"
+            expected_body["policies"]["s3_token"] = token
+
+        assert sent_body == expected_body
 
 
 def test_user_credential_update_from_json(add_gcs_login, run_line):
