@@ -61,7 +61,7 @@ test = [
     "pytest-xdist<4",
     "pytest-timeout<3",
     "click-type-test==1.3.0;python_version>='3.10'",
-    "responses==0.25.8",
+    "responses==0.26.3",
 ]
 test-mindeps = [
     {include-group = "test"},
